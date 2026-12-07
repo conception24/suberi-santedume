@@ -224,3 +224,15 @@ footer{font-size:12px}.attribution{font-size:13px}.note{font-size:12px!important
 .ranking-round-best{border-color:#ad7500;background:#fff0a3}
 .ranking-round-best small{font-size:10px;font-weight:900;color:#704800}
 @media(max-width:400px){.ranking-round strong{font-size:11px}.ranking-rounds{gap:3px}.ranking-round{padding-inline:1px}}
+
+/* In-board / docked like button for quick favorites and version badge. */
+.board-tools{max-width:100%}
+.board-tools button{padding:0 4px;gap:4px;font-size:24px}
+.board-tools small{font-size:12px;white-space:nowrap}
+.board-tools #like{background:#ffe6f2}
+.board-tools #like.liked{background:#58f0bd;color:var(--ink);cursor:default}
+.board-tools.docked{max-width:440px;margin-inline:auto}
+.board-tools.docked button{width:auto;min-width:0;flex:1 1 0;max-width:132px;padding:0 6px}
+.board-tools.docked:has(#retry[hidden]):has(#next[hidden]) #like{flex:0 1 220px;max-width:220px;padding:0 14px}
+@media(max-width:360px){.board-tools{gap:6px}.board-tools button{font-size:21px;gap:3px}.board-tools small{font-size:11px}}
+.app-version{margin-top:8px;font-size:11px;opacity:.85}

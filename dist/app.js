@@ -7,7 +7,7 @@ function won(a){const s=new Set(a);return a.some(p=>[[1,0],[0,1],[1,1],[-1,1]].s
 const same=(a,b)=>a.from===b.from&&a.to===b.to;
 const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-let puzzles=[],order=[],index=0,puzzle,own=[],other=[],selected=null,phase=0,busy=false,finished=false,practice=false,started=0,elapsed=0,streak=0,total=0,correct=0,best=read('suberi-best',0),skin=['plain','cat','emoji'].includes(read('suberi-skin','plain'))?read('suberi-skin','plain'):'plain',sound=read('suberi-sound',true)!==false,audio,master,lastHover=0,token=0,attemptCounted=false,intro=false,introToken=0,hintUses=0,challengeStarted=0,challengeElapsed=0,challengeDone=false,emojiPairIndex=-1,firstSelected=false,confettiToken=0,winSlots=[],currentHintUses=0,playedBoards=[],currentBoard=null,hintPreview=false,hintUsedThisAttempt=false,mode=read('suberi-mode','daily')==='random'?'random':'daily',challengeDate='',thinkingTotal=0,thinkingSince=null,dailyRunId='',mistakes=0,lastCheckpoint=0,hiddenAt=0,roundState='WAIT_START',pendingMode=null,dailyRoundEnds=[];
+let puzzles=[],order=[],index=0,puzzle,own=[],other=[],selected=null,phase=0,busy=false,finished=false,practice=false,started=0,elapsed=0,streak=0,total=0,correct=0,best=read('suberi-best',0),skin=['plain','cat','emoji'].includes(read('suberi-skin','plain'))?read('suberi-skin','plain'):'plain',sound=read('suberi-sound',true)!==false,audio,master,lastHover=0,token=0,attemptCounted=false,intro=false,introToken=0,hintUses=0,challengeStarted=0,challengeElapsed=0,challengeDone=false,emojiPairIndex=-1,firstSelected=false,confettiToken=0,winSlots=[],currentHintUses=0,playedBoards=[],currentBoard=null,hintPreview=false,hintUsedThisAttempt=false,mode=read('suberi-mode','daily')==='random'?'random':'daily',challengeDate='',thinkingTotal=0,thinkingSince=null,dailyRunId='',mistakes=0,lastCheckpoint=0,hiddenAt=0,roundState='WAIT_START',pendingMode=null,dailyRoundEnds=[],challengeLikeNotice=false;
 // Versioned, canonical puzzle IDs keep daily selection stable across browsers and file ordering.
 const BANK_VERSION='neutreeko-mixed65-20261104-v3',PUZZLE_BANK_VERSION='neutreeko-mixed-20261104-v2',LEGACY_BANK_VERSION='neutreeko-200-20261022-v1',MIXED_DAILY_START='2026-11-04',DAILY_STORAGE='suberi-daily-results-v1';
 function jstDate(ms=Date.now()){return new Date(ms+9*60*60*1000).toISOString().slice(0,10)}
@@ -95,10 +95,11 @@ function paintSkin(){
 }
 function setSkin(s){if(!['plain','cat','emoji'].includes(s))return;if(favoriteSession){setFavoriteSkin(s);return}skin=s;save('suberi-skin',s);paintSkin();if(puzzle){render();if(!intro&&!finished&&!busy)status(phase===2?'あと1手。3個そろえる手を探そう':prompt())}}
 function render(){for(let i=0;i<6;i++){const pos=i<3?own[i]:other[i-3],b=stones[i];b.style.left=(pos%5*20+2.35)+'%';b.style.top=(Math.floor(pos/5)*20+2.35)+'%';b.classList.toggle('selected',i<3&&pos===selected);b.classList.toggle('hint-origin',hintPreview&&i<3&&pos===puzzle.solution.from);b.classList.toggle('ready',i<3&&roundState==='READY'&&phase===0&&!busy&&!finished&&!intro&&!firstSelected);b.classList.toggle('winning',finished&&(i<3?won(own):won(other)));b.disabled=i>2||roundState!=='READY'||busy||finished;b.setAttribute('aria-label',`${i<3?'あなた':'相手'}の${sideName(i<3?0:1)} ${Math.floor(pos/5)+1}行${pos%5+1}列`)}const targets=hintPreview?[puzzle.solution.to]:selected===null?[]:moves(own,other).filter(m=>m.from===selected).map(m=>m.to);cells.forEach((c,i)=>{c.classList.toggle('destination',targets.includes(i));c.classList.toggle('hint-target',hintPreview&&i===puzzle.solution.to);c.tabIndex=!busy&&targets.includes(i)?0:-1;c.disabled=busy||!targets.includes(i);c.setAttribute('aria-label',`${Math.floor(i/5)+1}行${i%5+1}列${targets.includes(i)?'へ移動':''}`)});for(let i=0;i<3;i++)$('step'+i).classList.toggle('active',phase===i);$('dailyMode').setAttribute('aria-pressed',mode==='daily');$('randomMode').setAttribute('aria-pressed',mode==='random');updateModeLabels();
-$('historyButton').hidden=!challengeDone;$('status').hidden=topView||challengeDone||!$('status').textContent;
+$('historyButton').hidden=!challengeDone;$('status').hidden=topView||(challengeDone&&!challengeLikeNotice)||!$('status').textContent;
 for(let i=0;i<5;i++){const slot=$('slot'+i),done=winSlots[i],active=i===streak&&!challengeDone;const hinted=done?done.hints>0:active&&currentHintUses>0;slot.classList.toggle('cleared',!!done);slot.classList.toggle('current',active);slot.classList.toggle('hinted',hinted);const label=hinted?(done?'<span class="slot-check">✓</span>':'')+'<span class="slot-hint">HINT</span>':done?'✓':String(i+1);if(slot.innerHTML!==label)slot.innerHTML=label;slot.setAttribute('aria-label',`${i+1}問目 ${done?'クリア':active?'挑戦中':'未挑戦'}${hinted?'・ヒント使用':''}`)}
 $('newChallenge').hidden=!challengeDone;$('hint').hidden=challengeDone;$('hint').disabled=topView||roundState!=='READY'||busy||challengeDone||(finished&&attemptCounted)||hintUsedThisAttempt;$('startRound').hidden=roundState!=='WAIT_START'||!puzzle||challengeDone;$('startRound').textContent=String(Math.min(5,streak+1)).replace(/[0-9]/g,d=>String.fromCharCode(d.charCodeAt(0)+65248))+'戦目：スタート';board.classList.toggle('waiting-start',roundState==='WAIT_START');
-$('retry').hidden=topView||!!favoriteSession&&finished&&attemptCounted||selected!==null||!canRetry();$('next').hidden=topView||!!favoriteSession||busy||challengeDone||selected!==null||!finished||((mode==='daily'||won(other))&&!attemptCounted);$('boardTools').hidden=$('retry').hidden&&$('next').hidden;
+const showLike=canLike(),liked=showLike&&isPuzzleLiked(),likeLabel=liked?(challengeDone?'<span aria-hidden="true">👍</span><small>５問目を保存済</small>':'<span aria-hidden="true">👍</span><small>保存済</small>'):(challengeDone?'<span aria-hidden="true">👍</span><small>５問目をいいね</small>':'<span aria-hidden="true">👍</span><small>いいね</small>');
+$('retry').hidden=topView||!!favoriteSession&&finished&&attemptCounted||selected!==null||!canRetry();$('like').hidden=!showLike;$('like').disabled=liked;$('like').classList.toggle('liked',liked);$('like').setAttribute('aria-pressed',liked);$('like').setAttribute('aria-label',liked?'お気に入りに保存済み':'いいね（お気に入りに保存）');if($('like').innerHTML!==likeLabel)$('like').innerHTML=likeLabel;$('next').hidden=topView||!!favoriteSession||busy||challengeDone||selected!==null||!finished||((mode==='daily'||won(other))&&!attemptCounted);$('boardTools').hidden=$('retry').hidden&&$('like').hidden&&$('next').hidden;
 if(typeof syncLeaderboardResult==='function')syncLeaderboardResult();$('finishShare').hidden=topView||!challengeDone;$('finishShareLabel').textContent=resultLabel()+'をシェア ↗';$('newChallenge').textContent=mode==='daily'?'もう一度デイリーに挑戦する':'もう一度５連勝チャレンジをする';document.body.classList.toggle('top-view',topView);$('number').textContent='';$('number').hidden=true;$('helpButton').textContent=topView?'遊び方':'TOP';$('helpButton').setAttribute('aria-label',topView?'遊び方':'TOPに戻る');$('helpButton').setAttribute('aria-haspopup',topView?'dialog':'false');$('favoriteProblemName').hidden=!favoriteSession;$('favoriteFinishOverlay').hidden=!favoriteSession||!finished||!attemptCounted||busy||topView;$('favoriteNext').hidden=!favoriteNextItem();$('topResume').hidden=!topView||roundState==='WAIT_START'||!puzzle;$('resumeFromTop').disabled=busy;$('resumeFromTop').textContent=challengeDone?'結果を見る':'続きを遊ぶ';placeBoardTools();syncThinking();$('timer').textContent=timeString(challengeTime())}
 function status(s,cls=''){$('status').textContent=s;$('status').className='status '+cls;$('status').hidden=!s||challengeDone}
 function stopThinking(){if(thinkingSince!==null){thinkingTotal+=Math.max(0,performance.now()-thinkingSince);thinkingSince=null}}
@@ -109,14 +110,18 @@ function startTimer(){syncThinking()}
 // Large controls use free space, or dock below the board if no safe space fits.
 function canRetry(){return !!puzzle&&roundState==='READY'&&!busy&&!challengeDone&&(finished||(phase===2&&!moves(own,other).some(m=>won(moved(own,m)))))}
 function boardToolPlacement(a,b,count,size){
-  const buttonWidth=Math.max(104,Math.min(126,size*.28)),buttonSize=46,width=count*buttonWidth+(count-1)*8,height=buttonSize+4;
+  const buttonWidth=count>=3?Math.max(92,Math.min(116,size*.24)):Math.max(104,Math.min(126,size*.28)),buttonSize=46,width=count*buttonWidth+(count-1)*8,height=buttonSize+4;
   const candidates=[12,11,13,7,17,6,8,16,18,...Array.from({length:25},(_,i)=>i)];
   const clear=n=>{const x=(n%5+.5)*size/5,y=(Math.floor(n/5)+.5)*size/5;return x>width/2+4&&x<size-width/2-4&&y>height/2+4&&y<size-height/2-4&&[...a,...b].every(p=>Math.abs(x-(p%5+.5)*size/5)>width/2+size*.0765+4||Math.abs(y-(Math.floor(p/5)+.5)*size/5)>height/2+size*.0765+7)};
   return {cell:candidates.find(clear)??null,buttonWidth,buttonSize,width,height};
 }
 function placeBoardTools(){
-  const count=Number(!$('retry').hidden)+Number(!$('next').hidden);if(!count){$('toolsDock').hidden=true;return}
-  const {cell,buttonWidth,buttonSize}=boardToolPlacement(own,other,count,board.clientWidth||440),tools=$('boardTools');
+  const count=Number(!$('retry').hidden)+Number(!$('like').hidden)+Number(!$('next').hidden);if(!count){$('toolsDock').hidden=true;return}
+  const tools=$('boardTools');
+  if(challengeDone){
+    tools.style.setProperty('--tool-width','auto');tools.style.setProperty('--tool-size','46px');tools.classList.add('docked');$('toolsDock').hidden=false;$('toolsDock').append(tools);return;
+  }
+  const {cell,buttonWidth,buttonSize}=boardToolPlacement(own,other,count,board.clientWidth||440);
   tools.style.setProperty('--tool-width',`${buttonWidth}px`);tools.style.setProperty('--tool-size',`${buttonSize}px`);tools.classList.toggle('docked',cell===null);$('toolsDock').hidden=cell!==null;
   if(cell===null)$('toolsDock').append(tools);else{board.append(tools);tools.style.left=(cell%5*20+10)+'%';tools.style.top=(Math.floor(cell/5)*20+10)+'%'}
 }
@@ -180,7 +185,7 @@ async function playIntro(){
 }
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function loadPuzzle(retry=false,showIntro=!retry,keepHintLock=false){
-  if(challengeDone)return;stopThinking();if(!keepHintLock)hintUsedThisAttempt=false;hintPreview=false;board.classList.remove('hint-demo');firstSelected=false;confettiToken++;$('confetti').innerHTML='';$('confetti').classList.remove('grand');board.classList.remove('grand-win');token++;introToken++;intro=false;board.classList.remove('introducing');board.classList.remove('intro-reset');
+  if(challengeDone)return;challengeLikeNotice=false;stopThinking();if(!keepHintLock)hintUsedThisAttempt=false;hintPreview=false;board.classList.remove('hint-demo');firstSelected=false;confettiToken++;$('confetti').innerHTML='';$('confetti').classList.remove('grand');board.classList.remove('grand-win');token++;introToken++;intro=false;board.classList.remove('introducing');board.classList.remove('intro-reset');
   if(retry){practice=favoriteSession?true:attemptCounted;if(favoriteSession)attemptCounted=false}else{
     if(mode==='daily'&&!favoriteSession&&attemptCounted&&index>0)dailyRoundEnds[index-1]=Math.round(thinkingTotal);
     practice=false;attemptCounted=false;currentHintUses=0;
@@ -199,7 +204,7 @@ async function useHint(){
   await destination(puzzle.solution.to,true);if(mine!==token)return;board.classList.remove('hint-demo');if(!finished&&!busy)status('あと1手を自分でそろえよう');render()
 }
 function newChallenge(){
-  if(favoriteSession)return;topView=true;
+  if(favoriteSession)return;topView=true;challengeLikeNotice=false;
   stopThinking();saveDailyResult();token++;introToken++;challengeDone=false;thinkingTotal=0;thinkingSince=null;challengeStarted=0;challengeElapsed=0;hintUses=0;currentHintUses=0;winSlots=[];dailyRoundEnds=[];playedBoards=[];currentBoard=null;streak=0;total=0;correct=0;mistakes=0;puzzle=null;practice=false;attemptCounted=false;
   challengeDate=mode==='daily'?jstDate():'';dailyRunId=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);order=mode==='daily'?dailyOrder(challengeDate):randomOrder();index=0;if(puzzles.length)loadPuzzle()
 }
@@ -263,11 +268,11 @@ for(const [id,value] of [['historyPlain','plain'],['historyCats','cat'],['histor
 $('historyButton').onclick=openHistory;$('closeHistory').onclick=()=>$('historyDialog').close();$('saveAllBoards').onclick=()=>saveBoards(playedBoards.map(p=>displaySnapshot(p,historySkin)));
 $('hint').onclick=useHint;$('newChallenge').onclick=newChallenge;
 $('skipIntro').onclick=()=>{if(intro&&!anyPanelOpen())finishIntro()};$('startRound').onclick=startRound;
-$('sound').onclick=()=>{sound=!sound;save('suberi-sound',sound);if(!sound&&master)master.gain.setValueAtTime(0,audio.currentTime);unlock();$('sound').innerHTML=`♪ <span>${sound?'ON':'OFF'}</span>`;$('sound').setAttribute('aria-pressed',sound);$('sound').setAttribute('aria-label',`効果音を${sound?'オフ':'オン'}にする`);beep('tap')};$('plain').onclick=()=>setSkin('plain');$('cats').onclick=()=>setSkin('cat');$('emojis').onclick=()=>{if(skin==='emoji'){newEmojiPair();if(favoriteSession)favoriteView.emojiPair=emojiPairIndex}setSkin('emoji')};$('retry').onclick=()=>{if(canRetry())loadPuzzle(true)};$('next').onclick=()=>{if(puzzles.length&&!busy&&finished&&(mode!=='daily'&&!won(other)||attemptCounted))loadPuzzle()};$('finishShareButton').onclick=openTweet;
+$('sound').onclick=()=>{sound=!sound;save('suberi-sound',sound);if(!sound&&master)master.gain.setValueAtTime(0,audio.currentTime);unlock();$('sound').innerHTML=`♪ <span>${sound?'ON':'OFF'}</span>`;$('sound').setAttribute('aria-pressed',sound);$('sound').setAttribute('aria-label',`効果音を${sound?'オフ':'オン'}にする`);beep('tap')};$('plain').onclick=()=>setSkin('plain');$('cats').onclick=()=>setSkin('cat');$('emojis').onclick=()=>{if(skin==='emoji'){newEmojiPair();if(favoriteSession)favoriteView.emojiPair=emojiPairIndex}setSkin('emoji')};$('retry').onclick=()=>{if(canRetry())loadPuzzle(true)};$('like').onclick=likeCurrent;$('next').onclick=()=>{if(puzzles.length&&!busy&&finished&&(mode!=='daily'&&!won(other)||attemptCounted))loadPuzzle()};$('finishShareButton').onclick=openTweet;
 
 let panelReturnFocus=null;
 function showPanel(id,closeId,opener=null){stopThinking();cancelIntroForPanel();panelReturnFocus=opener||document.activeElement;$(id).showModal();$(closeId).focus()}
-function wirePanel(id,closeId,fallback){const dialog=$(id);$(closeId).onclick=()=>dialog.close();dialog.onclose=()=>{if(id==='modeDialog')pendingMode=null;(panelReturnFocus||$(fallback))?.focus();panelReturnFocus=null;syncThinking()};dialog.onclick=e=>{if(e.target!==dialog)return;const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}}
+function wirePanel(id,closeId,fallback){const dialog=$(id);$(closeId).onclick=()=>dialog.close();dialog.onclose=()=>{if(id==='modeDialog')pendingMode=null;if(id==='historyDialog')render();(panelReturnFocus||$(fallback))?.focus();panelReturnFocus=null;syncThinking()};dialog.onclick=e=>{if(e.target!==dialog)return;const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}}
 function openHelp(){showPanel('helpDialog','closeHelp',$('helpButton'))}
 wirePanel('helpDialog','closeHelp','helpButton');wirePanel('historyDialog','closeHistory','historyButton');wirePanel('dailyRecordsDialog','closeDailyRecords','dailyRecordsButton');wirePanel('externalDialog','stayHere','officialLink');wirePanel('modeDialog','cancelMode','dailyMode');
 $('confirmMode').onclick=()=>{const next=pendingMode;$('modeDialog').close();if(next)applyMode(next)};
@@ -279,6 +284,14 @@ function favoriteKey(p){return puzzleBankVersion(p)+':'+p.id}
 function validFavorite(f){const p=f?.puzzle;if(!p||!Array.isArray(p.own)||!Array.isArray(p.other))return false;const positions=[...p.own,...p.other];return typeof f.key==='string'&&Number.isInteger(p.id)&&p.own.length===3&&p.other.length===3&&positions.every(n=>Number.isInteger(n)&&n>=0&&n<25)&&new Set(positions).size===6&&!won(p.own)&&!won(p.other)&&p.solution&&moves(p.own,p.other).some(m=>same(m,p.solution))}
 function readFavorites(){const data=read(FAVORITES_STORAGE,[]);return Array.isArray(data)?data.filter(validFavorite):[]}
 function writeFavorites(items,statusId,message){try{localStorage.setItem(FAVORITES_STORAGE,JSON.stringify(items));$(statusId).textContent=message;$('favoritesTitle').textContent='お気に入り（'+items.length+'問）';return true}catch{$(statusId).textContent='保存できませんでした。端末の空き容量やブラウザーの保存設定を確認して、もう一度お試しください。';return false}}
+function isPuzzleLiked(p=puzzle){return !!p&&readFavorites().some(f=>f.key===favoriteKey(p))}
+function canLike(){return !!puzzle&&!topView&&!favoriteSession&&!busy&&selected===null&&finished&&won(own)}
+function likeCurrent(){
+ if(!canLike())return;unlock();
+ const snapshot=currentBoard&&currentBoard.id===puzzle.id?currentBoard:{id:puzzle.id,mode,date:challengeDate,round:index,own:[...puzzle.own],other:[...puzzle.other],skin,emojiPair:emojiPairIndex};
+ if(addFavorite(snapshot,'status')){challengeLikeNotice=true;$('status').className='status success';beep('tap');render()}
+ else{challengeLikeNotice=true;$('status').className='status error';render()}
+}
 function addFavorite(snapshot,statusId){
  const items=readFavorites(),key=favoriteKey(snapshot);
  if(items.some(f=>f.key===key)){$(statusId).textContent='この問題は保存済みです。';return true}
@@ -327,7 +340,7 @@ function loadFavoriteReplay(item){
 }
 function nextFavoriteReplay(){if(!favoriteSession||!finished||!attemptCounted||busy)return;const next=favoriteNextItem();if(next)loadFavoriteReplay(next)}
 function leaveFavoriteReplay(openList=true){
- if(!favoriteSession)return;stopThinking();token++;introToken++;confettiToken++;$('confetti').innerHTML='';$('confetti').classList.remove('grand');board.classList.remove('grand-win','introducing','intro-reset','hint-demo');
+ if(!favoriteSession)return;challengeLikeNotice=false;stopThinking();token++;introToken++;confettiToken++;$('confetti').innerHTML='';$('confetti').classList.remove('grand');board.classList.remove('grand-win','introducing','intro-reset','hint-demo');
  const saved=favoriteSession;favoriteSession=null;({skin,order,index,puzzle,own,other,selected,phase,busy,finished,practice,started,elapsed,streak,total,correct,best,attemptCounted,intro,hintUses,challengeStarted,challengeElapsed,challengeDone,emojiPairIndex,firstSelected,winSlots,currentHintUses,playedBoards,currentBoard,hintPreview,hintUsedThisAttempt,mode,challengeDate,thinkingTotal,thinkingSince,dailyRunId,mistakes,lastCheckpoint,hiddenAt,roundState,pendingMode,dailyRoundEnds}=saved.state);thinkingSince=null;
  $('favoritePracticeBanner').hidden=true;$('favoriteFinishOverlay').hidden=true;document.body.classList.remove('favorite-practice');$('introControls').hidden=true;
  $('winLine').innerHTML=saved.winLine;paintSkin();status(saved.status);$('status').className=saved.statusClass;if(openList)openFavorites();render()
