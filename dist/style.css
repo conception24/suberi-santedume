@@ -44,7 +44,7 @@ header{margin-bottom:7px}.subtitle{margin:0 0 18px;color:#fffaf3;font-size:11px;
 body{min-height:100svh}
 .subtitle{font-size:14px;line-height:1.45}
 .top-tools{gap:8px;align-items:center}
-.top-tools .help-button,.daily-records-button{font-size:15px;min-height:40px;padding:7px 11px;flex:0 0 auto;width:auto}
+.top-tools .help-button,.daily-records-button{font-size:15px;min-height:40px;padding:7px 11px;flex:0 0 auto;width:auto;white-space:nowrap}
 .top-tools .help-button:after{display:none}
 .top-tools .skins{margin-left:auto}
 .skins button{font-size:14px;line-height:1.25;padding:6px 11px}
