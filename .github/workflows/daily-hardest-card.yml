@@ -1,0 +1,63 @@
+name: Generate daily hardest card image
+
+on:
+  schedule:
+    # Run daily at 23:10 JST (14:10 UTC) after 0:00-23:00 ranking data accumulates.
+    - cron: '10 14 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: '対象日付 (YYYY-MM-DD, 日本時間。空欄なら23時以降は当日・それ以前は前日)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-hardest-card
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Pillow and Japanese font
+        run: |
+          python -m pip install --upgrade pip pillow
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+
+      - name: Generate daily hardest metadata and X card PNG
+        env:
+          TARGET_DATE: ${{ inputs.date }}
+        run: |
+          if [ -n "$TARGET_DATE" ]; then
+            python scripts/generate-daily-hardest.py --date "$TARGET_DATE"
+          else
+            python scripts/generate-daily-hardest.py
+          fi
+          npm run sync:root
+          npm run test:quick
+
+      - name: Commit and push updated card
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- dist/daily-hardest.json daily-hardest.json dist/assets/daily-hardest assets/daily-hardest
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "Update daily hardest puzzle card (JST $(TZ=Asia/Tokyo date +%Y-%m-%d))"
+          git push

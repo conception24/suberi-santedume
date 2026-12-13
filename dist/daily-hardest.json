@@ -1,0 +1,16 @@
+{
+  "latestDate": "2026-12-13",
+  "updatedAt": "2026-12-14T01:12:30+09:00",
+  "days": {
+    "2026-12-13": {
+      "available": true,
+      "date": "2026-12-13",
+      "bank": "neutreeko-mixed65-20261104-v3",
+      "round": 3,
+      "puzzleId": 396,
+      "players": 4,
+      "medianMs": 16866,
+      "image": "assets/daily-hardest/2026-12-13.png"
+    }
+  }
+}

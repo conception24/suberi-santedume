@@ -1,0 +1,158 @@
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { spawnSync } = require('child_process');
+
+const root = path.resolve(__dirname, '..');
+const harness = fs.readFileSync(path.join(root, 'test-app.cjs'), 'utf8').split('(async()=>{')[0];
+
+const tests = `
+(async()=>{
+ await settle();
+ // 1. Always start in daily mode by default, even when query params or prior state exist.
+ assert.equal(run('mode'), 'daily');
+ assert(el('hardestMode').hidden, 'hardest button stays hidden before daily-hardest.json loads');
+
+ const today = run('jstDate()');
+ const yesterday = run('yesterdayDate()');
+ const yesterdayOrder = run('dailyOrder(yesterdayDate()).map(i => puzzles[i].id)');
+ const pickedId = yesterdayOrder[2]; // Round 3
+ const oldDate = '2000-01-01';
+
+ // Stale day-before-yesterday data must NOT enable hardestMode.
+ run('dailyHardestData = ' + JSON.stringify({
+   latestDate: oldDate,
+   days: { [oldDate]: { available: true, date: oldDate, round: 1, puzzleId: data[0].id, medianMs: 9999, image: 'assets/daily-hardest/' + oldDate + '.png' } }
+ }) + '; render()');
+ assert(el('hardestMode').hidden, 'stale date must not show hardestMode');
+ assert.equal(run('shareUrl()'), context.location.origin + context.location.pathname);
+
+ // Valid yesterday entry enables hardestMode and ?card= shareUrl.
+ run('dailyHardestData = ' + JSON.stringify({
+   latestDate: yesterday,
+   days: { [yesterday]: { available: true, date: yesterday, round: 3, puzzleId: pickedId, players: 4, medianMs: 16866, image: 'assets/daily-hardest/' + yesterday + '.png' } }
+ }) + '; render()');
+ assert(!el('hardestMode').hidden);
+ assert.equal(run('shareUrl()'), context.location.origin + context.location.pathname + '?card=' + yesterday);
+
+ // Subpath preservation for shareUrl.
+ const prevPath = context.location.pathname;
+ context.location.pathname = '/games/suberi/';
+ assert.equal(run('shareUrl()'), context.location.origin + '/games/suberi/?card=' + yesterday);
+ context.location.pathname = prevPath;
+
+ // Switching to hardest mode plays exactly that single puzzle without polluting daily results or streak.
+ run("$('closeHelp').onclick()");
+ const stripUpdatedAt = raw => JSON.stringify(JSON.parse(raw), (k, v) => k === 'updatedAt' ? undefined : v);
+ const prevStorageMode = storage.get('suberi-mode');
+ const prevBest = run('best');
+
+ run("$('hardestMode').onclick(); startRound()");
+ const dailyAfterSwitch = storage.get('suberi-daily-results-v1');
+ assert.equal(run('mode'), 'hardest');
+ assert.equal(run('puzzle.id'), pickedId);
+ assert.equal(el('hardestMode').attrs['aria-pressed'], true);
+ assert(el('roundSlots').hidden);
+ assert(!el('hardestInfo').hidden);
+ assert(el('hardestInfo').textContent.includes('問3'));
+ assert(el('hardestInfo').textContent.includes('16.9秒'));
+ assert.equal(storage.get('suberi-mode'), prevStorageMode, 'hardest mode must not overwrite default mode persistence');
+
+ // Solve hardest puzzle: win sound/line/confetti, like enabled, next hidden, daily CTA visible.
+ now += 4200;
+ await solve();
+ assert(run('finished && attemptCounted'));
+ assert(!run('challengeDone'));
+ assert.equal(run('best'), prevBest);
+ assert.equal(stripUpdatedAt(storage.get('suberi-daily-results-v1')), stripUpdatedAt(dailyAfterSwitch));
+ assert.equal(storage.get('suberi-daily-results-v1'), dailyAfterSwitch, 'hardest solve must not touch daily storage');
+ assert(el('next').hidden);
+ assert(!el('hardestDailyButton').hidden);
+ assert(!el('like').hidden);
+ assert(el('hint').hidden);
+ assert(el('status').textContent.includes('前日の難問クリア'));
+
+ // Like works in hardest mode and labels properly.
+ run("$('like').onclick()");
+ assert.equal(run('readFavorites().length'), 1);
+ assert.equal(run('readFavorites()[0].label'), yesterday + ' · 問3');
+ storage.delete('suberi-favorites-v1');
+
+ // Clicking "今日のデイリーに挑戦する" returns cleanly to daily mode without dialog.
+ run("$('hardestDailyButton').onclick()");
+ assert(!el('modeDialog').open);
+ assert.equal(run('mode'), 'daily');
+ assert(!el('roundSlots').hidden);
+ assert(el('hardestInfo').hidden);
+ assert(el('hardestDailyButton').hidden);
+ assert.equal(el('startRound').textContent, '１戦目：スタート');
+
+ // Functions OGP rewrite test.
+ const fn = await import(require('url').pathToFileURL(path.join(root, 'functions/index.js')).href);
+ const baseHtml = fs.readFileSync(path.join(root, 'dist/index.html'), 'utf8');
+ const metaJson = JSON.stringify({
+   latestDate: yesterday,
+   days: {
+     [yesterday]: { available: true, date: yesterday, round: 3, puzzleId: pickedId, medianMs: 16866, image: 'assets/daily-hardest/' + yesterday + '.png' },
+     '2026-12-13': { available: true, date: '2026-12-13', round: 3, puzzleId: 396, medianMs: 16866, image: 'assets/daily-hardest/2026-12-13.png' }
+   }
+ });
+ const existingImages = new Set(['/assets/daily-hardest/' + yesterday + '.png', '/assets/daily-hardest/2026-12-13.png']);
+ const mockAssets = {
+   async fetch(input, init) {
+     const u = new URL(input instanceof URL ? input.href : typeof input === 'string' ? input : input.url);
+     if (u.pathname === '/') return new Response(baseHtml, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+     if (u.pathname === '/daily-hardest.json') return new Response(metaJson, { status: 200, headers: { 'Content-Type': 'application/json' } });
+     if (existingImages.has(u.pathname)) return new Response(init?.method === 'HEAD' ? null : new Uint8Array([1, 2]), { status: 200 });
+     return new Response('Not found', { status: 404 });
+   }
+ };
+
+ const resCard = await fn.onRequest({ request: new Request('https://suberi-santedume.pages.dev/?card=2026-12-13'), env: { ASSETS: mockAssets } });
+ const htmlCard = await resCard.text();
+ assert(htmlCard.includes('property="og:image" content="https://suberi-santedume.pages.dev/assets/daily-hardest/2026-12-13.png"'));
+ assert(htmlCard.includes('name="twitter:image" content="https://suberi-santedume.pages.dev/assets/daily-hardest/2026-12-13.png"'));
+ assert(htmlCard.includes('property="og:url" content="https://suberi-santedume.pages.dev/?card=2026-12-13"'));
+ assert(htmlCard.includes('前日12月13日の難問'));
+ assert.equal(resCard.headers.get('Cache-Control'), 'no-store');
+
+ const resMissing = await fn.onRequest({ request: new Request('https://suberi-santedume.pages.dev/?card=1999-01-01'), env: { ASSETS: mockAssets } });
+ const htmlMissing = await resMissing.text();
+ assert(htmlMissing.includes('assets/social-card.png'), 'missing card date must fall back to default social card');
+
+ // Verify Python daily_order parity with JS dailyOrder across legacy and mixed dates.
+ const pyCheck = spawnSync('python', ['-c', [
+   'import json, sys',
+   'sys.path.insert(0, "scripts")',
+   'm = __import__("generate-daily-hardest")',
+   'puzzles = json.load(open("dist/puzzles-v2.json", encoding="utf-8"))',
+   'dates = ["2026-10-22", "2026-11-03", "2026-11-04", "2026-11-11", "2026-12-09", "2026-12-13", "2026-12-14", "2026-12-31"]',
+   'out = {d: [puzzles[i]["id"] for i in m.daily_order(d, puzzles)] for d in dates}',
+   'print(json.dumps(out))'
+ ].join(';')], { cwd: root, encoding: 'utf8' });
+ assert.equal(pyCheck.status, 0, pyCheck.stderr);
+ const pyOrders = JSON.parse(pyCheck.stdout);
+ for (const [d, ids] of Object.entries(pyOrders)) {
+   const jsIds = JSON.parse(run('JSON.stringify(dailyOrder(' + JSON.stringify(d) + ').map(i => puzzles[i].id))'));
+   assert.deepStrictEqual(ids, jsIds, 'Python daily_order parity mismatch for ' + d);
+ }
+
+ // Verify Python select_hardest_round logic (median, tie-breaker, empty fallback).
+ const pySelect = spawnSync('python', ['-c', [
+   'import json, sys',
+   'sys.path.insert(0, "scripts")',
+   'm = __import__("generate-daily-hardest")',
+   'assert m.select_hardest_round([]) is None',
+   'assert m.select_hardest_round([{"roundMs": None}]) is None',
+   'picked = m.select_hardest_round([{"roundMs": [3000, 7000, 11000, 5000, 4900]}, {"roundMs": [6000, 6500, 17000, 9400, 6200]}, {"roundMs": [4400, 9700, 16700, 16500, 7300]}, {"roundMs": [22400, 21100, 21000, 60200, 41200]}])',
+   'assert picked == {"round": 3, "medianMs": 16850, "players": 4}, picked',
+   'print("ok")'
+ ].join(';')], { cwd: root, encoding: 'utf8' });
+ assert.equal(pySelect.status, 0, pySelect.stderr);
+
+ console.log(JSON.stringify({ status: 'passed', checks: ['default daily mode', 'hardest mode UI and isolation', 'shareUrl ?card param', 'Functions OGP rewrite and fallback', 'Python-JS dailyOrder parity', 'hardest selection logic'] }));
+})().catch(e => { console.error(e); process.exitCode = 1; });
+`;
+
+new Function('require', 'process', 'path', 'root', 'spawnSync', harness + tests)(require, process, path, root, spawnSync);

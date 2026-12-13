@@ -1,15 +1,16 @@
 {
   "name": "suberi-santedume",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "すべり三手詰め — ニュートリーコの非公式ファンメイドパズル",
   "scripts": {
-    "test": "node qa.cjs && node scripts/test-public-url.cjs && node test-app.cjs && node scripts/sync-root.cjs --check && npm run test:leaderboard",
+    "test": "node qa.cjs && node scripts/test-public-url.cjs && node test-app.cjs && node scripts/sync-root.cjs --check && npm run test:leaderboard && npm run test:daily-hardest",
     "test:quick": "node scripts/test-quick.cjs",
     "configure:url": "node scripts/configure-public-url.cjs",
     "cover": "node scripts/create-social-card.cjs",
     "sync:root": "node scripts/sync-root.cjs",
-    "test:leaderboard": "node --test scripts/test-leaderboard.cjs && node scripts/test-leaderboard-ui.cjs && node scripts/test-round-times.cjs"
+    "test:leaderboard": "node --test scripts/test-leaderboard.cjs && node scripts/test-leaderboard-ui.cjs && node scripts/test-round-times.cjs",
+    "test:daily-hardest": "node scripts/test-daily-hardest.cjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "0.1.100"
