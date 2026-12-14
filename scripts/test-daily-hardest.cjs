@@ -138,17 +138,39 @@ const tests = `
    assert.deepStrictEqual(ids, jsIds, 'Python daily_order parity mismatch for ' + d);
  }
 
- // Verify Python select_hardest_round logic (median, tie-breaker, empty fallback).
+ // Verify Python select_hardest_round, 18:00 JST target date cutoff, and update/skip logic.
  const pySelect = spawnSync('python', ['-c', [
-   'import json, sys',
+   'import datetime as dt, json, sys, tempfile',
+   'from pathlib import Path',
    'sys.path.insert(0, "scripts")',
    'm = __import__("generate-daily-hardest")',
    'assert m.select_hardest_round([]) is None',
    'assert m.select_hardest_round([{"roundMs": None}]) is None',
    'picked = m.select_hardest_round([{"roundMs": [3000, 7000, 11000, 5000, 4900]}, {"roundMs": [6000, 6500, 17000, 9400, 6200]}, {"roundMs": [4400, 9700, 16700, 16500, 7300]}, {"roundMs": [22400, 21100, 21000, 60200, 41200]}])',
    'assert picked == {"round": 3, "medianMs": 16850, "players": 4}, picked',
+   'jst = dt.timezone(dt.timedelta(hours=9))',
+   'assert m.resolve_target_date(dt.datetime(2026, 12, 15, 17, 59, tzinfo=jst)) == "2026-12-14"',
+   'assert m.resolve_target_date(dt.datetime(2026, 12, 15, 18, 0, tzinfo=jst)) == "2026-12-15"',
+   'assert m.resolve_target_date(dt.datetime(2026, 12, 15, 0, 7, tzinfo=jst)) == "2026-12-14"',
+   'puzzles = json.load(open("dist/puzzles-v2.json", encoding="utf-8"))',
+   'with tempfile.TemporaryDirectory() as td:',
+   '    root = Path(td); dist = root / "dist"; (dist / "assets" / "daily-hardest").mkdir(parents=True); (root / "assets" / "daily-hardest").mkdir(parents=True)',
+   '    days = {}',
+   '    ch, res = m.update_day_card("2026-12-14", puzzles, days, dist, root, [], m.DEFAULT_API_BASE, is_prep_window=True)',
+   '    assert not ch and res["reason"] == "no_entries_yet" and "2026-12-14" not in days',
+   '    e1 = [{"roundMs": [1000, 9000, 2000, 3000, 4000]}]',
+   '    ch, res = m.update_day_card("2026-12-14", puzzles, days, dist, root, e1, m.DEFAULT_API_BASE, is_prep_window=True)',
+   '    assert ch and res["round"] == 2 and (dist / res["image"]).is_file()',
+   '    ch2, res2 = m.update_day_card("2026-12-14", puzzles, days, dist, root, e1, m.DEFAULT_API_BASE, is_prep_window=True)',
+   '    assert not ch2 and res2["reason"] == "unchanged"',
+   '    (root / res["image"]).write_bytes((dist / res["image"]).read_bytes())',
+   '    e2 = e1 + [{"roundMs": [1000, 2000, 20000, 3000, 4000]}]',
+   '    ch3, res3 = m.update_day_card("2026-12-14", puzzles, days, dist, root, e2, m.DEFAULT_API_BASE, is_backup=True)',
+   '    assert not ch3 and res3["reason"] == "already_ready" and days["2026-12-14"]["players"] == 1',
+   '    ch4, res4 = m.update_day_card("2026-12-14", puzzles, days, dist, root, e2, m.DEFAULT_API_BASE, is_prep_window=True)',
+   '    assert ch4 and res4["players"] == 2 and res4["round"] == 3',
    'print("ok")'
- ].join(';')], { cwd: root, encoding: 'utf8' });
+ ].join('\\n')], { cwd: root, encoding: 'utf8' });
  assert.equal(pySelect.status, 0, pySelect.stderr);
 
  console.log(JSON.stringify({ status: 'passed', checks: ['default daily mode', 'hardest mode UI and isolation', 'shareUrl ?card param', 'Functions OGP rewrite and fallback', 'Python-JS dailyOrder parity', 'hardest selection logic'] }));

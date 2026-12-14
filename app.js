@@ -7,7 +7,13 @@ function won(a){const s=new Set(a);return a.some(p=>[[1,0],[0,1],[1,1],[-1,1]].s
 const same=(a,b)=>a.from===b.from&&a.to===b.to;
 const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-let puzzles=[],order=[],index=0,puzzle,own=[],other=[],selected=null,phase=0,busy=false,finished=false,practice=false,started=0,elapsed=0,streak=0,total=0,correct=0,best=read('suberi-best',0),skin=['plain','cat','emoji'].includes(read('suberi-skin','plain'))?read('suberi-skin','plain'):'plain',sound=read('suberi-sound',true)!==false,audio,master,lastHover=0,token=0,attemptCounted=false,intro=false,introToken=0,hintUses=0,challengeStarted=0,challengeElapsed=0,challengeDone=false,emojiPairIndex=-1,firstSelected=false,confettiToken=0,winSlots=[],currentHintUses=0,playedBoards=[],currentBoard=null,hintPreview=false,hintUsedThisAttempt=false,mode=read('suberi-mode','daily')==='random'?'random':'daily',challengeDate='',thinkingTotal=0,thinkingSince=null,dailyRunId='',mistakes=0,lastCheckpoint=0,hiddenAt=0,roundState='WAIT_START',pendingMode=null,dailyRoundEnds=[],challengeLikeNotice=false,dailyHardestData=null;
+let puzzles=[],order=[],index=0,puzzle,own=[],other=[],selected=null,phase=0,busy=false,finished=false,practice=false,started=0,elapsed=0,streak=0,total=0,correct=0,best=read('suberi-best',0),skin=['plain','cat','emoji'].includes(read('suberi-skin','plain'))?read('suberi-skin','plain'):'plain',sound=read('suberi-sound',true)!==false,audio,master,lastHover=0,token=0,attemptCounted=false,intro=false,introToken=0,hintUses=0,challengeStarted=0,challengeElapsed=0,challengeDone=false,emojiPairIndex=-1,firstSelected=false,confettiToken=0,winSlots=[],currentHintUses=0,playedBoards=[],currentBoard=null,hintPreview=false,hintUsedThisAttempt=false,mode=read('suberi-mode','daily')==='random'?'random':'daily',challengeDate='',thinkingTotal=0,thinkingSince=null,dailyRunId='',mistakes=0,lastCheckpoint=0,hiddenAt=0,roundState='WAIT_START',pendingMode=null,dailyRoundEnds=[],challengeLikeNotice=false,dailyHardestData=null,lastHardestFetch=0;
+function loadDailyHardest(force=false){
+  const now=Date.now();
+  if(!force&&(activeDailyHardest()||now-lastHardestFetch<180000))return;
+  lastHardestFetch=now;
+  fetch('daily-hardest.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(data&&typeof data==='object'&&!Array.isArray(data)){dailyHardestData=data;render()}}).catch(()=>{});
+}
 // Versioned, canonical puzzle IDs keep daily selection stable across browsers and file ordering.
 const BANK_VERSION='neutreeko-mixed65-20261104-v3',PUZZLE_BANK_VERSION='neutreeko-mixed-20261104-v2',LEGACY_BANK_VERSION='neutreeko-200-20261022-v1',MIXED_DAILY_START='2026-11-04',DAILY_STORAGE='suberi-daily-results-v1';
 function jstDate(ms=Date.now()){return new Date(ms+9*60*60*1000).toISOString().slice(0,10)}
@@ -211,7 +217,7 @@ async function useHint(){
   await destination(puzzle.solution.to,true);if(mine!==token)return;board.classList.remove('hint-demo');if(!finished&&!busy)status('あと1手を自分でそろえよう');render()
 }
 function newChallenge(){
-  if(favoriteSession)return;topView=true;challengeLikeNotice=false;
+  if(favoriteSession)return;topView=true;challengeLikeNotice=false;loadDailyHardest();
   stopThinking();saveDailyResult();token++;introToken++;challengeDone=false;thinkingTotal=0;thinkingSince=null;challengeStarted=0;challengeElapsed=0;hintUses=0;currentHintUses=0;winSlots=[];dailyRoundEnds=[];playedBoards=[];currentBoard=null;streak=0;total=0;correct=0;mistakes=0;puzzle=null;practice=false;attemptCounted=false;
   const h=mode==='hardest'?activeDailyHardest():null;
   if(mode==='hardest'&&!h)mode=read('suberi-mode','daily')==='random'?'random':'daily';
@@ -375,7 +381,7 @@ $('favoritesDialog').addEventListener?.('keydown',e=>{if(e.key==='Escape'){e.pre
 $('favoritesDialog').addEventListener?.('click',e=>{if(e.target!==pendingDeleteButton)resetDeleteConfirmation()});
 function confirmOfficial(e){e.preventDefault();showPanel('externalDialog','stayHere',e.currentTarget||$('officialLink'))}
 $('officialLink').onclick=confirmOfficial;$('subtitleOfficial').onclick=confirmOfficial;$('visitOfficial').onclick=()=>{$('externalDialog').close();window.open('https://www.neutreeko.net/index.htm','_blank','noopener,noreferrer')};
-document.addEventListener?.('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now();stopThinking();saveDailyResult()}else{if(hiddenAt&&Date.now()-hiddenAt>30*60*1000&&!anyPanelOpen())openHelp();syncThinking()}});window.addEventListener?.('pagehide',()=>{stopThinking();saveDailyResult()});
+document.addEventListener?.('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now();stopThinking();saveDailyResult()}else{if(hiddenAt&&Date.now()-hiddenAt>30*60*1000&&!anyPanelOpen())openHelp();loadDailyHardest();syncThinking()}});window.addEventListener?.('pagehide',()=>{stopThinking();saveDailyResult()});
 openHelp();
-$('sound').innerHTML=`♪ <span>${sound?'ON':'OFF'}</span>`;$('sound').setAttribute('aria-pressed',sound);$('sound').setAttribute('aria-label',`効果音を${sound?'オフ':'オン'}にする`);setSkin(skin);fetch('puzzles-v2.json').then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{puzzles=data;newChallenge()}).catch(()=>status('読み込めませんでした。ページを再読み込みしてください。','error'));fetch('daily-hardest.json').then(r=>r.ok?r.json():null).then(data=>{if(data&&typeof data==='object'){dailyHardestData=data;render()}}).catch(()=>{});
+$('sound').innerHTML=`♪ <span>${sound?'ON':'OFF'}</span>`;$('sound').setAttribute('aria-pressed',sound);$('sound').setAttribute('aria-label',`効果音を${sound?'オフ':'オン'}にする`);setSkin(skin);fetch('puzzles-v2.json').then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{puzzles=data;newChallenge()}).catch(()=>status('読み込めませんでした。ページを再読み込みしてください。','error'));loadDailyHardest(true);
 

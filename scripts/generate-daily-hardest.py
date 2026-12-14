@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 import statistics
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -17,6 +18,8 @@ LEGACY_BANK_VERSION = "neutreeko-200-20261022-v1"
 MIXED_DAILY_START = "2026-11-04"
 DEFAULT_API_BASE = "https://suberi-santedume.pages.dev/api/leaderboard"
 KEEP_DAYS = 14
+DAY_PREP_START_HOUR = 18
+CARD_COMPARE_KEYS = ("available", "date", "bank", "round", "puzzleId", "players", "medianMs", "image")
 
 W, H = 1200, 630
 S = 3
@@ -324,12 +327,21 @@ def render_card(date_str: str, own: list[int], other: list[int], out_path: Path,
     img.convert("RGB").resize((W, H), Image.Resampling.LANCZOS).save(out_path, "PNG")
 
 
-def fetch_entries(api_base: str, date_str: str, bank: str) -> list[dict]:
+def fetch_entries(api_base: str, date_str: str, bank: str, retries: int = 3) -> list[dict]:
     query = urllib.parse.urlencode({"date": date_str, "bank": bank})
-    req = urllib.request.Request(f"{api_base}?{query}", headers={"Accept": "application/json", "User-Agent": "suberi-daily-hardest/1.0"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return data.get("entries", [])
+    url = f"{api_base}?{query}"
+    last_err = None
+    for attempt in range(retries):
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "suberi-daily-hardest/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return data.get("entries", [])
+        except Exception as exc:
+            last_err = exc
+            if attempt + 1 < retries:
+                time.sleep(2 * (attempt + 1))
+    raise last_err
 
 
 def select_hardest_round(entries: list[dict]) -> dict | None:
@@ -352,30 +364,112 @@ def select_hardest_round(entries: list[dict]) -> dict | None:
     return {"round": best[1] + 1, "medianMs": best[2], "players": best[3]}
 
 
+def resolve_target_date(now_jst: dt.datetime, explicit_date: str | None = None) -> str:
+    if explicit_date:
+        return explicit_date
+    offset = 0 if now_jst.hour >= DAY_PREP_START_HOUR else -1
+    return (now_jst + dt.timedelta(days=offset)).strftime("%Y-%m-%d")
+
+
+def is_card_ready(entry: dict | None, dist: Path, root: Path) -> bool:
+    if not isinstance(entry, dict) or entry.get("available") is not True:
+        return False
+    rel_img = entry.get("image")
+    if not isinstance(rel_img, str) or not rel_img:
+        return False
+    return (dist / rel_img).is_file() and (root / rel_img).is_file()
+
+
+def same_card_entry(a: dict | None, b: dict | None) -> bool:
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    return all(a.get(k) == b.get(k) for k in CARD_COMPARE_KEYS)
+
+
+def update_day_card(
+    date_str: str,
+    puzzles: list[dict],
+    days: dict,
+    dist: Path,
+    root: Path,
+    entries_override: list[dict] | None,
+    api_base: str,
+    *,
+    force: bool = False,
+    is_prep_window: bool = False,
+    is_backup: bool = False,
+) -> tuple[bool, dict]:
+    """Fetch, select, and render one day's hardest puzzle card if needed."""
+    existing_entry = days.get(date_str)
+    if is_backup and not force and is_card_ready(existing_entry, dist, root):
+        return False, {"date": date_str, "skipped": True, "reason": "already_ready"}
+
+    bank = bank_version_for_date(date_str)
+    entries = entries_override if entries_override is not None else fetch_entries(api_base, date_str, bank)
+    picked = select_hardest_round(entries)
+
+    if picked is None:
+        if is_prep_window and not force and existing_entry is None:
+            return False, {"date": date_str, "available": False, "skipped": True, "reason": "no_entries_yet"}
+        new_entry = {"available": False, "date": date_str, "players": 0}
+        if not force and existing_entry == new_entry:
+            return False, {"date": date_str, "available": False, "skipped": True, "reason": "unchanged"}
+        days[date_str] = new_entry
+        return True, new_entry
+
+    order = daily_order(date_str, puzzles)
+    puzzle = puzzles[order[picked["round"] - 1]]
+    rel_img = f"assets/daily-hardest/{date_str}.png"
+    out_img = dist / rel_img
+    candidate_entry = {
+        "available": True,
+        "date": date_str,
+        "bank": bank,
+        "round": picked["round"],
+        "puzzleId": puzzle["id"],
+        "players": picked["players"],
+        "medianMs": picked["medianMs"],
+        "image": rel_img,
+    }
+    if not force and same_card_entry(existing_entry, candidate_entry) and out_img.is_file():
+        return False, {"date": date_str, "skipped": True, "reason": "unchanged"}
+
+    font_path = find_font_path()
+    render_card(date_str, puzzle["own"], puzzle["other"], out_img, font_path)
+    days[date_str] = candidate_entry
+    return True, candidate_entry
+
+
+def prune_old_cards(days: dict, reference_date: str, dist: Path, root: Path) -> tuple[dict, bool]:
+    """Keep only KEEP_DAYS recent entries and remove expired PNG files."""
+    cutoff = (dt.datetime.strptime(reference_date, "%Y-%m-%d") - dt.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
+    kept_days = {k: v for k, v in sorted(days.items()) if k >= cutoff}
+    pruned = len(kept_days) != len(days)
+    for img_dir in (dist / "assets" / "daily-hardest", root / "assets" / "daily-hardest"):
+        if img_dir.exists():
+            for png in img_dir.glob("*.png"):
+                if png.stem < cutoff:
+                    png.unlink()
+                    pruned = True
+    return kept_days, pruned
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--date", help="Target JST date YYYY-MM-DD (default: today if >=23:00 JST else yesterday)")
+    parser.add_argument("--date", help=f"Target JST date YYYY-MM-DD (default: today if >={DAY_PREP_START_HOUR}:00 JST else yesterday)")
     parser.add_argument("--entries-json", help="Optional local JSON file containing {entries: [...]} for offline/testing")
     parser.add_argument("--api-base", default=DEFAULT_API_BASE)
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    parser.add_argument("--force", action="store_true", help="Regenerate even if an available card already exists")
     args = parser.parse_args()
 
     now_jst = jst_now()
-    if args.date:
-        date_str = args.date
-    else:
-        date_str = jst_date_str(0 if now_jst.hour >= 23 else -1)
+    date_str = resolve_target_date(now_jst, args.date)
+    is_prep_window = (not args.date) and (now_jst.hour >= DAY_PREP_START_HOUR)
+    is_post_midnight_backup = (not args.date) and (now_jst.hour < DAY_PREP_START_HOUR)
 
     root = Path(args.root)
     dist = root / "dist"
-    puzzles = json.loads((dist / "puzzles-v2.json").read_text(encoding="utf-8"))
-    bank = bank_version_for_date(date_str)
-
-    if args.entries_json:
-        entries = json.loads(Path(args.entries_json).read_text(encoding="utf-8")).get("entries", [])
-    else:
-        entries = fetch_entries(args.api_base, date_str, bank)
-
     meta_path = dist / "daily-hardest.json"
     if meta_path.exists():
         try:
@@ -384,51 +478,51 @@ def main():
             meta = {}
     else:
         meta = {}
-    days = meta.get("days") if isinstance(meta.get("days"), dict) else {}
+    days = dict(meta.get("days")) if isinstance(meta.get("days"), dict) else {}
 
-    picked = select_hardest_round(entries)
-    if picked is None:
-        days[date_str] = {"available": False, "date": date_str, "players": 0}
-        result_summary = {"date": date_str, "available": False}
-    else:
-        order = daily_order(date_str, puzzles)
-        puzzle = puzzles[order[picked["round"] - 1]]
-        rel_img = f"assets/daily-hardest/{date_str}.png"
-        out_img = dist / rel_img
-        font_path = find_font_path()
-        render_card(date_str, puzzle["own"], puzzle["other"], out_img, font_path)
-        days[date_str] = {
-            "available": True,
-            "date": date_str,
-            "bank": bank,
-            "round": picked["round"],
-            "puzzleId": puzzle["id"],
-            "players": picked["players"],
-            "medianMs": picked["medianMs"],
-            "image": rel_img,
+    puzzles = json.loads((dist / "puzzles-v2.json").read_text(encoding="utf-8"))
+    entries_override = None
+    if args.entries_json:
+        entries_override = json.loads(Path(args.entries_json).read_text(encoding="utf-8")).get("entries", [])
+
+    changed = False
+    # During evening prep, backfill yesterday if a prior scheduled run was skipped.
+    if is_prep_window and entries_override is None:
+        yesterday_str = jst_date_str(-1)
+        yesterday_entry = days.get(yesterday_str)
+        if yesterday_entry is None or (yesterday_entry.get("available") is True and not is_card_ready(yesterday_entry, dist, root)):
+            y_changed, _ = update_day_card(
+                yesterday_str, puzzles, days, dist, root, None, args.api_base, force=args.force, is_backup=True
+            )
+            changed = changed or y_changed
+
+    t_changed, result_summary = update_day_card(
+        date_str,
+        puzzles,
+        days,
+        dist,
+        root,
+        entries_override,
+        args.api_base,
+        force=args.force,
+        is_prep_window=is_prep_window,
+        is_backup=is_post_midnight_backup,
+    )
+    changed = changed or t_changed
+
+    kept_days, pruned = prune_old_cards(days, date_str, dist, root)
+    available_dates = [k for k, v in kept_days.items() if isinstance(v, dict) and v.get("available") is True]
+    latest_date = max(available_dates) if available_dates else meta.get("latestDate", "")
+    needs_meta_write = changed or pruned or (meta.get("latestDate", "") != latest_date) or (not meta_path.exists())
+
+    if needs_meta_write:
+        meta_out = {
+            "latestDate": latest_date,
+            "updatedAt": now_jst.isoformat(timespec="seconds"),
+            "days": kept_days,
         }
-        result_summary = days[date_str]
+        meta_path.write_text(json.dumps(meta_out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    # Prune records & PNGs older than KEEP_DAYS
-    cutoff = (dt.datetime.strptime(date_str, "%Y-%m-%d") - dt.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
-    kept_days = {k: v for k, v in sorted(days.items()) if k >= cutoff}
-    img_dir = dist / "assets" / "daily-hardest"
-    if img_dir.exists():
-        for png in img_dir.glob("*.png"):
-            if png.stem < cutoff:
-                png.unlink()
-    root_img_dir = root / "assets" / "daily-hardest"
-    if root_img_dir.exists():
-        for png in root_img_dir.glob("*.png"):
-            if png.stem < cutoff:
-                png.unlink()
-
-    meta_out = {
-        "latestDate": date_str if kept_days.get(date_str, {}).get("available") else meta.get("latestDate", ""),
-        "updatedAt": now_jst.isoformat(timespec="seconds"),
-        "days": kept_days,
-    }
-    meta_path.write_text(json.dumps(meta_out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result_summary, ensure_ascii=False))
 
 

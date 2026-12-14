@@ -2,14 +2,25 @@ name: Generate daily hardest card image
 
 on:
   schedule:
-    # Run daily at 23:10 JST (14:10 UTC) after 0:00-23:00 ranking data accumulates.
-    - cron: '10 14 * * *'
+    # Start early from 18:17 JST and retry across evening/post-midnight (offset minutes avoid GitHub cron queues).
+    - cron: '17 9 * * *'   # 18:17 JST (early prep)
+    - cron: '23 11 * * *'  # 20:23 JST (evening update)
+    - cron: '17 13 * * *'  # 22:17 JST (late-evening update)
+    - cron: '17 14 * * *'  # 23:17 JST (pre-midnight update)
+    - cron: '7 15 * * *'   # 00:07 JST (post-midnight safety net if missing)
+    - cron: '37 15 * * *'  # 00:37 JST (backup safety net if missing)
+    - cron: '17 21 * * *'  # 06:17 JST (morning backup if missing)
   workflow_dispatch:
     inputs:
       date:
-        description: '対象日付 (YYYY-MM-DD, 日本時間。空欄なら23時以降は当日・それ以前は前日)'
+        description: '対象日付 (YYYY-MM-DD, 日本時間。空欄なら18時以降は当日・それ以前は前日)'
         required: false
         type: string
+      force:
+        description: '作成済みでも強制再生成する場合は true'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -41,14 +52,19 @@ jobs:
       - name: Generate daily hardest metadata and X card PNG
         env:
           TARGET_DATE: ${{ inputs.date }}
+          FORCE_REGEN: ${{ inputs.force }}
         run: |
+          args=()
           if [ -n "$TARGET_DATE" ]; then
-            python scripts/generate-daily-hardest.py --date "$TARGET_DATE"
-          else
-            python scripts/generate-daily-hardest.py
+            args+=(--date "$TARGET_DATE")
           fi
+          if [ "$FORCE_REGEN" = "true" ]; then
+            args+=(--force)
+          fi
+          python scripts/generate-daily-hardest.py "${args[@]}"
           npm run sync:root
           npm run test:quick
+          npm run test:daily-hardest
 
       - name: Commit and push updated card
         run: |
