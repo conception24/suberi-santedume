@@ -2,6 +2,7 @@
 """Fetch daily leaderboard results, select the hardest puzzle, and render its X card image."""
 
 import argparse
+import base64
 import datetime as dt
 import json
 import os
@@ -9,6 +10,7 @@ import statistics
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -219,7 +221,8 @@ def draw_stone(img: Image.Image, cx: float, cy: float, r: float, is_own: bool):
     draw.ellipse([cx_s - ir, cy_s - ir, cx_s + ir, cy_s + ir], outline=ring_col, width=2 * S)
 
 
-def render_card(date_str: str, own: list[int], other: list[int], out_path: Path, font_path: str):
+def _draw_card_base(font_path: str) -> tuple[Image.Image, dict]:
+    """Render static card layout without dynamic date text or puzzle stones."""
     def get_font(size: int):
         return ImageFont.truetype(font_path, size * S, index=0)
 
@@ -261,13 +264,7 @@ def render_card(date_str: str, own: list[int], other: list[int], out_path: Path,
     by = 112 + pad
     board_center_x = (outer_x0 + outer_x1) / 2
 
-    _, m_str, d_str = date_str.split("-")
-    top_label = f"前日{int(m_str)}月{int(d_str)}日の難問"
-    f_top = get_font(31)
-    while draw.textlength(top_label, font=f_top) > (bsize - 8) * S:
-        f_top = get_font(int(f_top.size / S) - 2)
     draw_shadow_round_rect(draw, (outer_x0, 30, outer_x1, 94), 17, PAPER, INK, 4, 6, 7)
-    draw.text((board_center_x * S, 62 * S), top_label, font=f_top, fill=INK, anchor="mm")
 
     draw_shadow_round_rect(draw, (outer_x0, by - pad, outer_x1, by + bsize + pad), 23, LEMON, INK, 4.5, 7, 8)
     cell = bsize / 5.0
@@ -290,15 +287,6 @@ def render_card(date_str: str, own: list[int], other: list[int], out_path: Path,
     img.paste(board_img, (bx * S, by * S), mask)
     draw.rounded_rectangle([bx * S, by * S, (bx + bsize) * S, (by + bsize) * S], radius=12 * S, outline=INK, width=3 * S)
 
-    stone_r = cell * 0.375
-    for pos in own:
-        r_idx, c_idx = divmod(pos, 5)
-        draw_stone(img, bx + (c_idx + 0.5) * cell, by + (r_idx + 0.5) * cell, stone_r, True)
-    for pos in other:
-        r_idx, c_idx = divmod(pos, 5)
-        draw_stone(img, bx + (c_idx + 0.5) * cell, by + (r_idx + 0.5) * cell, stone_r, False)
-
-    draw = ImageDraw.Draw(img, "RGBA")
     f_turn = get_font(21)
     f_arr = get_font(21)
     s1, s2, s3, arr = "1 あなた", "2 相手", "3 あなた", "→"
@@ -323,8 +311,122 @@ def render_card(date_str: str, own: list[int], other: list[int], out_path: Path,
     tx += w_arr + gap
     draw.text(((tx + w_s3 / 2) * S, ty_center * S), s3, font=f_turn, fill=PAPER, anchor="mm", stroke_width=2 * S, stroke_fill=INK)
 
+    return img, {"bx": bx, "by": by, "bsize": bsize, "cell": cell, "board_center_x": board_center_x}
+
+
+def render_card(date_str: str, own: list[int], other: list[int], out_path: Path, font_path: str):
+    img, geom = _draw_card_base(font_path)
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    def get_font(size: int):
+        return ImageFont.truetype(font_path, size * S, index=0)
+
+    _, m_str, d_str = date_str.split("-")
+    top_label = f"前日{int(m_str)}月{int(d_str)}日の難問"
+    f_top = get_font(31)
+    while draw.textlength(top_label, font=f_top) > (geom["bsize"] - 8) * S:
+        f_top = get_font(int(f_top.size / S) - 2)
+    draw.text((geom["board_center_x"] * S, 62 * S), top_label, font=f_top, fill=INK, anchor="mm")
+
+    cell = geom["cell"]
+    bx, by = geom["bx"], geom["by"]
+    stone_r = cell * 0.375
+    for pos in own:
+        r_idx, c_idx = divmod(pos, 5)
+        draw_stone(img, bx + (c_idx + 0.5) * cell, by + (r_idx + 0.5) * cell, stone_r, True)
+    for pos in other:
+        r_idx, c_idx = divmod(pos, 5)
+        draw_stone(img, bx + (c_idx + 0.5) * cell, by + (r_idx + 0.5) * cell, stone_r, False)
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.convert("RGB").resize((W, H), Image.Resampling.LANCZOS).save(out_path, "PNG")
+
+
+def build_edge_assets(dist: Path, font_path: str) -> tuple[Path, Path]:
+    """Export quantized 8-bit card template and sprites for fast edge fallback PNG rendering."""
+    base_hi, geom = _draw_card_base(font_path)
+    base = base_hi.convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
+
+    cw, ch, ox, oy = 68, 74, 34, 33
+    stone_r = geom["cell"] * 0.375
+
+    def stone_sprite(is_own: bool, is_tint: bool) -> Image.Image:
+        bg = CELL_TINT if is_tint else CELL_LIGHT
+        im = Image.new("RGBA", (cw * S, ch * S), bg)
+        draw_stone(im, ox, oy, stone_r, is_own)
+        return im.convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
+
+    f_top = ImageFont.truetype(font_path, 31 * S, index=0)
+
+    def token_sprite(tok: str) -> Image.Image:
+        tmp = Image.new("RGBA", (10, 10))
+        tw = max(1, round(ImageDraw.Draw(tmp).textlength(tok, font=f_top) / S))
+        th = 46
+        im = Image.new("RGBA", (tw * S, th * S), PAPER)
+        ImageDraw.Draw(im, "RGBA").text((0, 23 * S), tok, font=f_top, fill=INK, anchor="lm")
+        return im.convert("RGB").resize((tw, th), Image.Resampling.LANCZOS)
+
+    stones = {
+        "ownEven": stone_sprite(True, False),
+        "ownOdd": stone_sprite(True, True),
+        "otherEven": stone_sprite(False, False),
+        "otherOdd": stone_sprite(False, True),
+    }
+    tokens = {t: token_sprite(t) for t in ["前日", "月", "日の難問", *(str(i) for i in range(10))]}
+
+    sheet = Image.new("RGB", (W, H + 120), PAPER)
+    sheet.paste(base, (0, 0))
+    px_x = 0
+    for s_img in stones.values():
+        sheet.paste(s_img, (px_x, H))
+        px_x += s_img.width + 4
+    for t_img in tokens.values():
+        sheet.paste(t_img, (px_x, H))
+        px_x += t_img.width + 2
+
+    pal_img = sheet.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    base_q = base.quantize(palette=pal_img, dither=Image.Dither.FLOYDSTEINBERG)
+    raw_base = base_q.tobytes()
+    scanlines = bytearray()
+    for row in range(H):
+        scanlines.append(0)
+        scanlines.extend(raw_base[row * W : (row + 1) * W])
+
+    comp = zlib.compressobj(level=9, wbits=-15)
+    tpl_bytes = comp.compress(bytes(scanlines)) + comp.flush()
+
+    def pack_sprite(sp: Image.Image) -> dict:
+        q = sp.quantize(palette=pal_img, dither=Image.Dither.NONE)
+        return {"w": sp.width, "h": sp.height, "b64": base64.b64encode(q.tobytes()).decode("ascii")}
+
+    pack = {
+        "w": W,
+        "h": H,
+        "palette": base64.b64encode(bytes(pal_img.getpalette()[:768])).decode("ascii"),
+        "pillCenterX": geom["board_center_x"],
+        "pillTop": 62 - 23,
+        "board": {
+            "bx": geom["bx"],
+            "by": geom["by"],
+            "cell": geom["cell"],
+            "minX": geom["bx"] + 2,
+            "maxX": geom["bx"] + geom["bsize"] - 2,
+            "minY": geom["by"] + 2,
+            "maxY": geom["by"] + geom["bsize"] - 2,
+            "ox": ox,
+            "oy": oy,
+        },
+        "stones": {k: pack_sprite(v) for k, v in stones.items()},
+        "tokens": {k: pack_sprite(v) for k, v in tokens.items()},
+    }
+
+    assets_dir = dist / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    tpl_path = assets_dir / "hardest-template.bin"
+    pack_path = assets_dir / "hardest-pack.json"
+    tpl_path.write_bytes(tpl_bytes)
+    pack_path.write_text(json.dumps(pack, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    return tpl_path, pack_path
 
 
 def fetch_entries(api_base: str, date_str: str, bank: str, retries: int = 3) -> list[dict]:
@@ -461,15 +563,20 @@ def main():
     parser.add_argument("--api-base", default=DEFAULT_API_BASE)
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     parser.add_argument("--force", action="store_true", help="Regenerate even if an available card already exists")
+    parser.add_argument("--build-edge-assets", action="store_true", help="Build quantized edge fallback template and sprites")
     args = parser.parse_args()
+
+    root = Path(args.root)
+    dist = root / "dist"
+    if args.build_edge_assets:
+        tpl_path, pack_path = build_edge_assets(dist, find_font_path())
+        print(json.dumps({"edgeAssets": [str(tpl_path), str(pack_path)]}, ensure_ascii=False))
+        return
 
     now_jst = jst_now()
     date_str = resolve_target_date(now_jst, args.date)
     is_prep_window = (not args.date) and (now_jst.hour >= DAY_PREP_START_HOUR)
     is_post_midnight_backup = (not args.date) and (now_jst.hour < DAY_PREP_START_HOUR)
-
-    root = Path(args.root)
-    dist = root / "dist"
     meta_path = dist / "daily-hardest.json"
     if meta_path.exists():
         try:

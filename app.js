@@ -7,12 +7,17 @@ function won(a){const s=new Set(a);return a.some(p=>[[1,0],[0,1],[1,1],[-1,1]].s
 const same=(a,b)=>a.from===b.from&&a.to===b.to;
 const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
-let puzzles=[],order=[],index=0,puzzle,own=[],other=[],selected=null,phase=0,busy=false,finished=false,practice=false,started=0,elapsed=0,streak=0,total=0,correct=0,best=read('suberi-best',0),skin=['plain','cat','emoji'].includes(read('suberi-skin','plain'))?read('suberi-skin','plain'):'plain',sound=read('suberi-sound',true)!==false,audio,master,lastHover=0,token=0,attemptCounted=false,intro=false,introToken=0,hintUses=0,challengeStarted=0,challengeElapsed=0,challengeDone=false,emojiPairIndex=-1,firstSelected=false,confettiToken=0,winSlots=[],currentHintUses=0,playedBoards=[],currentBoard=null,hintPreview=false,hintUsedThisAttempt=false,mode=read('suberi-mode','daily')==='random'?'random':'daily',challengeDate='',thinkingTotal=0,thinkingSince=null,dailyRunId='',mistakes=0,lastCheckpoint=0,hiddenAt=0,roundState='WAIT_START',pendingMode=null,dailyRoundEnds=[],challengeLikeNotice=false,dailyHardestData=null,lastHardestFetch=0;
+let puzzles=[],order=[],index=0,puzzle,own=[],other=[],selected=null,phase=0,busy=false,finished=false,practice=false,started=0,elapsed=0,streak=0,total=0,correct=0,best=read('suberi-best',0),skin=['plain','cat','emoji'].includes(read('suberi-skin','plain'))?read('suberi-skin','plain'):'plain',sound=read('suberi-sound',true)!==false,audio,master,lastHover=0,token=0,attemptCounted=false,intro=false,introToken=0,hintUses=0,challengeStarted=0,challengeElapsed=0,challengeDone=false,emojiPairIndex=-1,firstSelected=false,confettiToken=0,winSlots=[],currentHintUses=0,playedBoards=[],currentBoard=null,hintPreview=false,hintUsedThisAttempt=false,mode=read('suberi-mode','daily')==='random'?'random':'daily',challengeDate='',thinkingTotal=0,thinkingSince=null,dailyRunId='',mistakes=0,lastCheckpoint=0,hiddenAt=0,roundState='WAIT_START',pendingMode=null,dailyRoundEnds=[],challengeLikeNotice=false,dailyHardestData=null,lastHardestFetch=0,lastHardestYest='';
+function hasHardestDay(data,y=yesterdayDate()){const e=data?.days?.[y];return Boolean(e&&e.available&&Number.isInteger(e.puzzleId))}
+function applyDailyHardest(data,y=yesterdayDate()){if(data&&typeof data==='object'&&!Array.isArray(data)){if(hasHardestDay(dailyHardestData,y)&&!hasHardestDay(data,y))return false;dailyHardestData=data;render();return true}return false}
 function loadDailyHardest(force=false){
-  const now=Date.now();
-  if(!force&&(activeDailyHardest()||now-lastHardestFetch<180000))return;
-  lastHardestFetch=now;
-  fetch('daily-hardest.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(data&&typeof data==='object'&&!Array.isArray(data)){dailyHardestData=data;render()}}).catch(()=>{});
+  const now=Date.now(),y=yesterdayDate();
+  if(!force&&(activeDailyHardest()||(lastHardestYest===y&&now-lastHardestFetch<180000)))return;
+  lastHardestFetch=now;lastHardestYest=y;
+  fetch('api/daily-hardest',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{
+    if(applyDailyHardest(data,y)&&hasHardestDay(data,y))return;
+    return fetch('daily-hardest.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(fallback=>applyDailyHardest(fallback,y));
+  }).catch(()=>{fetch('daily-hardest.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(fallback=>applyDailyHardest(fallback,y)).catch(()=>{})});
 }
 // Versioned, canonical puzzle IDs keep daily selection stable across browsers and file ordering.
 const BANK_VERSION='neutreeko-mixed65-20261104-v3',PUZZLE_BANK_VERSION='neutreeko-mixed-20261104-v2',LEGACY_BANK_VERSION='neutreeko-200-20261022-v1',MIXED_DAILY_START='2026-11-04',DAILY_STORAGE='suberi-daily-results-v1';

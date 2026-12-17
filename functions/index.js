@@ -1,10 +1,4 @@
-const DAY = 86400000;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const IMAGE_RE = /^assets\/daily-hardest\/\d{4}-\d{2}-\d{2}\.png$/;
-
-function jstDate(ms = Date.now()) {
-  return new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
-}
+import { DATE_RE, resolveHardestEntry } from './_hardest.js';
 
 function escapeHtml(text) {
   return String(text)
@@ -36,27 +30,30 @@ export async function onRequest({ request, env }) {
     const htmlRes = await env.ASSETS.fetch(new URL('/', url.origin).href);
     if (!htmlRes.ok) return env.ASSETS.fetch(request);
 
+    // Keep bare "/" on the stable default card so social crawlers never cache a stale rotating day.
     const rawCard = url.searchParams.get('card');
     const cardParam = rawCard && DATE_RE.test(rawCard) ? rawCard : '';
-    const targetDate = cardParam || jstDate(Date.now() - DAY);
+    if (!cardParam) return htmlRes;
 
-    const metaRes = await env.ASSETS.fetch(new URL('/daily-hardest.json', url.origin).href);
-    if (!metaRes.ok) return htmlRes;
+    const resolved = await resolveHardestEntry({ date: cardParam, env, origin: url.origin });
+    const entry = resolved?.entry;
+    if (!entry || entry.available !== true) return htmlRes;
 
-    const meta = await metaRes.json();
-    const entry = meta?.days?.[targetDate];
-    if (!entry || entry.available !== true || typeof entry.image !== 'string' || !IMAGE_RE.test(entry.image)) {
-      return htmlRes;
+    let imgUrl = '';
+    if (resolved.staticMatches) {
+      const staticImgUrl = `${url.origin}/${entry.image}`;
+      const imgCheck = await env.ASSETS.fetch(staticImgUrl, { method: 'HEAD' });
+      if (imgCheck.ok) imgUrl = staticImgUrl;
     }
-
-    const imgUrl = `${url.origin}/${entry.image}`;
-    const imgCheck = await env.ASSETS.fetch(imgUrl, { method: 'HEAD' });
-    if (!imgCheck.ok) return htmlRes;
+    if (!imgUrl && resolved.puzzle) {
+      imgUrl = `${url.origin}/api/daily-hardest-card.png?date=${cardParam}`;
+    }
+    if (!imgUrl) return htmlRes;
 
     let html = await htmlRes.text();
-    const [, mStr, dStr] = targetDate.split('-');
+    const [, mStr, dStr] = cardParam.split('-');
     const labelDate = `${Number(mStr)}月${Number(dStr)}日`;
-    const shareUrl = cardParam ? `${url.origin}/?card=${cardParam}` : `${url.origin}/`;
+    const shareUrl = `${url.origin}/?card=${cardParam}`;
 
     html = replaceMetaProperty(html, 'og:title', `前日${labelDate}の難問 | すべり三手詰め`);
     html = replaceMetaProperty(html, 'og:description', '昨日みんなが一番悩んだ3手詰めはこちら！ぶつかるまで止まらない駒を3つ並べよう。');

@@ -88,9 +88,14 @@ const tests = `
  assert(el('hardestDailyButton').hidden);
  assert.equal(el('startRound').textContent, '１戦目：スタート');
 
- // Functions OGP rewrite test.
+ // Functions OGP rewrite test + live D1 fallback + dynamic PNG check.
  const fn = await import(require('url').pathToFileURL(path.join(root, 'functions/index.js')).href);
+ const apiHardest = await import(require('url').pathToFileURL(path.join(root, 'functions/api/daily-hardest.js')).href);
+ const apiCardPng = await import(require('url').pathToFileURL(path.join(root, 'functions/api/daily-hardest-card.png.js')).href);
  const baseHtml = fs.readFileSync(path.join(root, 'dist/index.html'), 'utf8');
+ const puzzlesJsonText = fs.readFileSync(path.join(root, 'dist/puzzles-v2.json'), 'utf8');
+ const tplBin = fs.readFileSync(path.join(root, 'dist/assets/hardest-template.bin'));
+ const packJson = fs.readFileSync(path.join(root, 'dist/assets/hardest-pack.json'), 'utf8');
  const metaJson = JSON.stringify({
    latestDate: yesterday,
    days: {
@@ -99,15 +104,23 @@ const tests = `
    }
  });
  const existingImages = new Set(['/assets/daily-hardest/' + yesterday + '.png', '/assets/daily-hardest/2026-12-13.png']);
- const mockAssets = {
+ const makeAssets = (metaOverride = metaJson) => ({
    async fetch(input, init) {
      const u = new URL(input instanceof URL ? input.href : typeof input === 'string' ? input : input.url);
      if (u.pathname === '/') return new Response(baseHtml, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
-     if (u.pathname === '/daily-hardest.json') return new Response(metaJson, { status: 200, headers: { 'Content-Type': 'application/json' } });
+     if (u.pathname === '/daily-hardest.json') return new Response(metaOverride, { status: 200, headers: { 'Content-Type': 'application/json' } });
+     if (u.pathname === '/puzzles-v2.json') return new Response(puzzlesJsonText, { status: 200, headers: { 'Content-Type': 'application/json' } });
+     if (u.pathname === '/assets/hardest-template.bin') return new Response(tplBin, { status: 200 });
+     if (u.pathname === '/assets/hardest-pack.json') return new Response(packJson, { status: 200, headers: { 'Content-Type': 'application/json' } });
      if (existingImages.has(u.pathname)) return new Response(init?.method === 'HEAD' ? null : new Uint8Array([1, 2]), { status: 200 });
      return new Response('Not found', { status: 404 });
    }
- };
+ });
+ const mockAssets = makeAssets();
+
+ const resRoot = await fn.onRequest({ request: new Request('https://suberi-santedume.pages.dev/'), env: { ASSETS: mockAssets } });
+ const htmlRoot = await resRoot.text();
+ assert(htmlRoot.includes('assets/social-card.png'), 'bare root URL must keep static social card so X never caches stale day');
 
  const resCard = await fn.onRequest({ request: new Request('https://suberi-santedume.pages.dev/?card=2026-12-13'), env: { ASSETS: mockAssets } });
  const htmlCard = await resCard.text();
@@ -120,6 +133,56 @@ const tests = `
  const resMissing = await fn.onRequest({ request: new Request('https://suberi-santedume.pages.dev/?card=1999-01-01'), env: { ASSETS: mockAssets } });
  const htmlMissing = await resMissing.text();
  assert(htmlMissing.includes('assets/social-card.png'), 'missing card date must fall back to default social card');
+
+ // Mock D1 fallback when static daily-hardest.json and static PNG are missing (simulating delayed GitHub Actions).
+ const emptyMeta = JSON.stringify({ latestDate: '2026-12-16', days: {} });
+ const mockDb = {
+   prepare() {
+     return {
+       bind() {
+         return {
+           async all() {
+             return {
+               results: [
+                 { round_ms: JSON.stringify([8960, 3666, 34330, 57020, 3221]) },
+                 { round_ms: JSON.stringify([3125, 2851, 7767, 20158, 3072]) }
+               ]
+             };
+           }
+         };
+       }
+     };
+   }
+ };
+ const d1Env = { ASSETS: makeAssets(emptyMeta), LEADERBOARD_DB: mockDb };
+ const liveApiRes = await apiHardest.onRequest({ request: new Request('https://suberi-santedume.pages.dev/api/daily-hardest'), env: d1Env });
+ assert.equal(liveApiRes.status, 200);
+ const liveData = await liveApiRes.json();
+ assert.equal(liveData.days[yesterday].available, true);
+ assert.equal(liveData.days[yesterday].round, 4);
+ assert.equal(liveData.days[yesterday].medianMs, 38589);
+ assert.equal(liveData.days[yesterday].puzzleId, yesterdayOrder[3]);
+
+ const fallbackOgpRes = await fn.onRequest({ request: new Request('https://suberi-santedume.pages.dev/?card=' + yesterday), env: d1Env });
+ const fallbackOgpHtml = await fallbackOgpRes.text();
+ assert(fallbackOgpHtml.includes('property="og:image" content="https://suberi-santedume.pages.dev/api/daily-hardest-card.png?date=' + yesterday + '"'), 'missing static PNG must serve dynamic edge PNG');
+
+ const pngRes = await apiCardPng.onRequest({ request: new Request('https://suberi-santedume.pages.dev/api/daily-hardest-card.png?date=' + yesterday), env: d1Env });
+ assert.equal(pngRes.status, 200);
+ assert.equal(pngRes.headers.get('Content-Type'), 'image/png');
+ const pngBytes = Buffer.from(await pngRes.arrayBuffer());
+ const tmpPng = path.join(require('os').tmpdir(), 'suberi-edge-test-' + process.pid + '.png');
+ fs.writeFileSync(tmpPng, pngBytes);
+ const pngDecode = spawnSync('python', ['-c', 'import sys; from PIL import Image; im=Image.open(sys.argv[1]); im.load(); assert im.size==(1200,630), im.size; print("ok")', tmpPng], { encoding: 'utf8' });
+ fs.unlinkSync(tmpPng);
+ assert.equal(pngDecode.status, 0, pngDecode.stderr);
+
+ // Client loader preserves live API entry against stale static fallback.
+ const fakeLive = { latestDate: yesterday, days: { [yesterday]: liveData.days[yesterday] } };
+ const fakeStale = { latestDate: '2026-12-16', days: {} };
+ run('dailyHardestData = ' + JSON.stringify(fakeLive));
+ assert.equal(run('applyDailyHardest(' + JSON.stringify(fakeStale) + ')'), false);
+ assert(run('activeDailyHardest()?.puzzleId') === yesterdayOrder[3]);
 
  // Verify Python daily_order parity with JS dailyOrder across legacy and mixed dates.
  const pyCheck = spawnSync('python', ['-c', [

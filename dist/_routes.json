@@ -2,7 +2,9 @@
   "version": 1,
   "include": [
     "/",
-    "/api/leaderboard"
+    "/api/leaderboard",
+    "/api/daily-hardest",
+    "/api/daily-hardest-card.png"
   ],
   "exclude": []
 }
