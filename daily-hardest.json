@@ -1,6 +1,6 @@
 {
-  "latestDate": "2026-12-21",
-  "updatedAt": "2026-12-22T03:58:15+09:00",
+  "latestDate": "2026-12-22",
+  "updatedAt": "2026-12-23T01:45:53+09:00",
   "days": {
     "2026-12-13": {
       "available": true,
@@ -91,6 +91,16 @@
       "players": 4,
       "medianMs": 11302,
       "image": "assets/daily-hardest/2026-12-21.png"
+    },
+    "2026-12-22": {
+      "available": true,
+      "date": "2026-12-22",
+      "bank": "neutreeko-mixed65-20261104-v3",
+      "round": 5,
+      "puzzleId": 363,
+      "players": 2,
+      "medianMs": 25274,
+      "image": "assets/daily-hardest/2026-12-22.png"
     }
   }
 }
