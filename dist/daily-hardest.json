@@ -1,17 +1,7 @@
 {
-  "latestDate": "2027-01-01",
-  "updatedAt": "2027-01-02T02:24:57+09:00",
+  "latestDate": "2027-01-02",
+  "updatedAt": "2027-01-03T01:16:21+09:00",
   "days": {
-    "2026-12-18": {
-      "available": true,
-      "date": "2026-12-18",
-      "bank": "neutreeko-mixed65-20261104-v3",
-      "round": 5,
-      "puzzleId": 367,
-      "players": 3,
-      "medianMs": 18586,
-      "image": "assets/daily-hardest/2026-12-18.png"
-    },
     "2026-12-19": {
       "available": true,
       "date": "2026-12-19",
@@ -151,6 +141,16 @@
       "players": 3,
       "medianMs": 5549,
       "image": "assets/daily-hardest/2027-01-01.png"
+    },
+    "2027-01-02": {
+      "available": true,
+      "date": "2027-01-02",
+      "bank": "neutreeko-mixed65-20261104-v3",
+      "round": 4,
+      "puzzleId": 363,
+      "players": 3,
+      "medianMs": 22369,
+      "image": "assets/daily-hardest/2027-01-02.png"
     }
   }
 }
